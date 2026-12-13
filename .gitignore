@@ -1,0 +1,12 @@
+# Machine-specific downloads and generated binaries. Keep the test evidence separate.
+/cache/
+__pycache__/
+*.py[cod]
+# Never publish local runtime logs/screenshots automatically.
+/logs/evidence/
+*.apk
+*.zip
+*.tar
+*.deb
+*.dll
+*.exe
