@@ -18,6 +18,28 @@ class VncFixture : IVncFramebufferSource {
     int[] codes;
     string keyboard;
     int step;
+    bool mixed,drop,keyFirst;
+    volatile bool cut;
+    int heldKey;
+    void Mixed(int value,int x,int y){
+        lock(frame.SyncRoot){
+            if(cut)return;
+            if(ack!=painted || ack>=codes.Length-1){errors++;return;}
+            int digit=codes[ack]%10, key=48+digit, target=480+960*(digit%2);
+            int expected=new[]{key,1,-1,-key}[step];
+            if(keyboard=="focus" && step==2)keyFirst=value==-key;
+            if(keyboard=="focus" && keyFirst && step>=2)expected=step==2?-key:-1;
+            if(value!=expected || (Math.Abs(value)==1 && (x!=target || y!=810))){
+                Console.WriteLine("unexpected {0} {1} {2} {3} {4}",ack,step,value==-key||Math.Abs(value)==1?value:0,x,y);
+                errors++;return;
+            }
+            Console.WriteLine("mixed {0} {1} {2} {3} {4} {5}",ack,step,value,x,y,timer.ElapsedMilliseconds);
+            if(step==0){heldKey=key;keys++;}
+            if(value==-key)heldKey=0;
+            if(step==1 && drop && ack==3)cut=true;
+            if(++step==4){heldKey=0;step=0;ack++;}
+        }
+    }
     // Signed X11 keysyms, positive for press and negative for release.
     static readonly int[][] patterns={
         new[]{97,-97},new[]{32,-32},new[]{65293,-65293},new[]{65361,-65361},
@@ -91,6 +113,14 @@ class VncFixture : IVncFramebufferSource {
             var s=new VncServerSession();
             s.SetFramebufferSource(this);s.MaxUpdateRate=60;
             s.PointerChanged+=(o,e)=>{
+                if(mixed){
+                    if(e.PressedButtons!=mask){
+                        mask=e.PressedButtons;
+                        if(mask==0 || mask==1)Mixed(mask==1?1:-1,e.X,e.Y);
+                        else errors++;
+                    }
+                    return;
+                }
                 if(keyboard!=null){if(e.PressedButtons!=0)errors++;return;}
                 if(codes!=null && (mask&1)==0 && (e.PressedButtons&1)!=0)
                     Console.WriteLine("down {0} {1} {2}",ack,e.X,e.Y);
@@ -105,6 +135,7 @@ class VncFixture : IVncFramebufferSource {
                 mask=e.PressedButtons;
             };
             s.KeyChanged+=(o,e)=>{
+                if(mixed){Mixed(e.Pressed?e.Keysym:-e.Keysym,0,0);return;}
                 if(keyboard!=null)ReceiveKey(e.Keysym,e.Pressed);
                 else if(e.Pressed && e.Keysym==97)keys++;
             };
@@ -112,7 +143,16 @@ class VncFixture : IVncFramebufferSource {
             s.Closed+=(o,e)=>Console.WriteLine("closed");
             s.Connect(tcp.GetStream(),new VncServerSessionOptions{AuthenticationMethod=AuthenticationMethod.None});
             Thread.Sleep(1000);
-            for(int i=0;i<seconds && s.IsConnected;i++)Thread.Sleep(1000);
+            for(int i=0;i<seconds*20 && s.IsConnected && !cut;i++)Thread.Sleep(50);
+            if(cut){
+                Console.WriteLine("cut {0} {1} {2}",ack,heldKey,mask);
+                tcp.Client.Shutdown(SocketShutdown.Both);
+            }
+            if(mixed)lock(frame.SyncRoot){
+                Console.WriteLine("endstate {0} {1} {2}",step,heldKey,mask);
+                step=heldKey=mask=0;
+                Console.WriteLine("reset {0} {1} {2}",step,heldKey,mask);
+            }
             Console.WriteLine("done ack={0} errors={1} keys={2} tick={3}",ack,errors,keys,last);
             s.Close();
         }
@@ -121,6 +161,8 @@ class VncFixture : IVncFramebufferSource {
         var fixture=new VncFixture();
         if((a.Length==4 || a.Length==5) && a[0]=="1920"){
             if(a.Length==5)fixture.keyboard=a[4];
+            fixture.drop=fixture.keyboard=="drop";
+            fixture.mixed=fixture.drop || fixture.keyboard=="mixed" || fixture.keyboard=="soak" || fixture.keyboard=="fault" || fixture.keyboard=="focus";
             int n=int.Parse(a[2]);
             var random=new Random(int.Parse(a[3]));
             fixture.codes=new int[n+1];

@@ -3,6 +3,80 @@ import json,re,threading,time
 from types import SimpleNamespace
 from time import perf_counter as now
 
+class InterruptedInput(Exception):
+    pass
+
+class Displaced(RuntimeError):
+    pass
+
+def align_cursor(ready,visible,set_position,get_position,point,sleep=time.sleep):
+    """Retry only before any key/button is down. Abort on focus or target change."""
+    for attempt in range(3):
+        if not ready() or not visible():raise RuntimeError('viewer no longer ready')
+        set_position(point)
+        sleep(.012)
+        if not ready() or not visible():raise RuntimeError('viewer no longer ready')
+        actual=get_position()
+        if actual==point:return attempt
+        sleep(.06)
+    raise Displaced('cursor displaced',actual,point)
+
+def position_for_card(align,refresh,ready,expected,digits,sleep=time.sleep):
+    """No down events here. Resume only on the identical visual challenge."""
+    for pause in range(6):
+        try:return align(),pause
+        except Displaced as e:
+            print('position pause',expected,pause,e.args,flush=True)
+            if pause==5:raise
+            sleep(.5)
+            if not ready() or refresh()!=(expected,digits):
+                raise RuntimeError('viewer or challenge changed during pause')
+
+def mixed_input(inp,ready,owned,digit,x,interrupt=False,disconnect=False,lose_focus=None):
+    """Release in reverse order on cancellation, never redirect to a new window."""
+    import contextlib
+    def guard():
+        if not ready():raise RuntimeError('viewer lost focus')
+    def release(fn,*args):
+        if owned():fn(*args)
+    try:
+        with contextlib.ExitStack() as undo:
+            guard()
+            undo.callback(release,inp.send_key_up,digit)
+            inp.send_key_down(digit)
+            time.sleep(.025)
+            guard()
+            undo.callback(release,inp.mouse_up)
+            inp.mouse_down(x,810)
+            time.sleep(.35 if disconnect else .035)
+            if lose_focus:
+                lose_focus()
+                if ready():raise RuntimeError('focus did not change')
+                raise InterruptedInput()
+            if interrupt:raise InterruptedInput()
+    except InterruptedInput:
+        return 'cancelled'
+    return 'normal'
+
+def focus_trial(inp,ready,owned,digit,x,hwnd):
+    """Briefly transfer foreground to a blank Win32 test window in Wine."""
+    import win32gui as g,win32con as c
+    panel=g.CreateWindowEx(c.WS_EX_TOPMOST,'STATIC','Input pause test',c.WS_POPUP,
+                           20,20,230,60,0,0,0,None)
+    def switch():
+        g.ShowWindow(panel,c.SW_SHOW)
+        g.SetForegroundWindow(panel)
+        time.sleep(.08)
+        if g.GetForegroundWindow()!=panel:raise RuntimeError('focus fixture inactive')
+    try:
+        return mixed_input(inp,ready,owned,digit,x,lose_focus=switch)
+    finally:
+        restore=g.GetForegroundWindow()==panel
+        g.DestroyWindow(panel)
+        if restore and owned():
+            g.SetForegroundWindow(hwnd)
+            time.sleep(.15)
+
 def press(inp,ready,mode,digit):
     # No system input. Release only through the original viewer interaction.
     chord=[digit] if mode=='digits' else [
@@ -25,6 +99,11 @@ def press(inp,ready,mode,digit):
 def evaluate(mode,count,duration,hwnd,ready,full,inp):
     import numpy as np
     import win32api,win32gui
+    import win32process
+    pid=win32process.GetWindowThreadProcessId(hwnd)[1]
+    def owned():
+        return (win32gui.IsWindow(hwnd) and win32process.GetWindowThreadProcessId(hwnd)[1]==pid
+                and inp.hwnd==hwnd and win32gui.GetClassName(hwnd)=='vncviewer')
     from ok.device.capture_methods import bitblt
     from onnxocr.onnx_paddleocr import ONNXPaddleOcr
     model=ONNXPaddleOcr(use_openvino=True,use_npu=True)
@@ -55,7 +134,7 @@ def evaluate(mode,count,duration,hwnd,ready,full,inp):
     try:
         seq,img,_=read()
         print('warmup',mode,seq,img.shape,recognize(img),flush=True)
-        start=post=now();previous=''
+        start=post=now();previous='';paused=0
         for expected in range(count+1):
             polls=bad=0
             while True:
@@ -69,6 +148,8 @@ def evaluate(mode,count,duration,hwnd,ready,full,inp):
             print(json.dumps(dict(index=expected,mode=mode,digits=digits,ms=(b-start)*1000,
                 capture=capture,ocr=(b-a)*1000,feedback=(b-post)*1000,polls=polls,retries=bad)),flush=True)
             if expected==count:break
+            if mode=='soak':
+                time.sleep(max(0,start+paused+(expected+1)*.25-now()))
             if mode in ('digits','matrix'):
                 previous=digits;post=now()
                 press(inp,ready,mode,digits[-1])
@@ -78,10 +159,34 @@ def evaluate(mode,count,duration,hwnd,ready,full,inp):
             point=win32gui.ClientToScreen(hwnd,(x,810))
             if win32gui.WindowFromPoint(point)!=hwnd:raise RuntimeError('viewer covered')
             previous=digits;post=now()
-            win32api.SetCursorPos(point)
-            time.sleep(.012)
-            if not ready() or win32api.GetCursorPos()!=point:raise RuntimeError('cursor displaced')
-            inp.click(x,810,down_time=.012)
+            def align():
+                return align_cursor(ready,lambda:win32gui.WindowFromPoint(point)==hwnd,
+                                    win32api.SetCursorPos,win32api.GetCursorPos,point)
+            def refresh():
+                current,panel,_=read()
+                return current,recognize(panel)
+            if mode=='soak':
+                adjustments,pauses=position_for_card(align,refresh,ready,expected,digits)
+                if pauses:
+                    paused+=now()-post
+                    print('position resumed',expected,pauses,flush=True)
+            else:adjustments=align()
+            if adjustments:print('realigned',expected,adjustments,flush=True)
+            if mode=='focus':
+                state=focus_trial(inp,ready,owned,digits[-1],x,hwnd)
+                if state=='cancelled':print('cancelled',expected,flush=True)
+            elif mode in ('mixed','fault','drop','soak'):
+                dropping=mode=='drop' and expected==3
+                state=mixed_input(inp,ready,owned,digits[-1],x,mode=='fault',dropping)
+                if state=='cancelled':print('cancelled',expected,flush=True)
+                if dropping:
+                    for _ in range(50):
+                        if not ready():
+                            print('disconnect observed',expected,flush=True)
+                            return
+                        time.sleep(.05)
+                    raise RuntimeError('viewer still active after cut')
+            else:inp.click(x,810,down_time=.012)
         print('ocr complete',count,flush=True)
     finally:
         if cap!=full:cap.close()

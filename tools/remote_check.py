@@ -21,7 +21,52 @@ def verify_keys(host,rows,mode):
     for index,step,key,ms in events:
         rows[index+1].setdefault('keys',[]).append((key,ms))
 
+def verify_mix(host,guest,mode,count,*,partial=False):
+    if partial and mode!='soak':raise ValueError('only the soak has checkpoints')
+    if any(s.startswith(('unexpected ','mismatch ')) for s in host):
+        raise ValueError('server detected unexpected event')
+    drop=mode=='drop'
+    n=count-int(drop)
+    rows=[json.loads(s) for s in guest if s.startswith('{"index":')]
+    codes=[s.split()[1:] for s in host if s.startswith('code ')]
+    if partial:codes=codes[:n+1]
+    if len(rows)!=n+1 or codes!=[[str(i),r['digits']] for i,r in enumerate(rows)]:
+        raise ValueError('source or OCR sequence incomplete')
+    events=[]
+    for i,r in enumerate(rows):
+        if r['index']!=i or r['mode']!=mode or not re.fullmatch('[0-9]{8}',r['digits']):
+            raise ValueError('wrong index, mode or digits')
+        if i and r['ms']<=rows[i-1]['ms']:raise ValueError('out of order')
+        if i>=count:continue
+        d=int(r['digits'][-1]);key=48+d;x=480+960*(d%2)
+        events.extend([(i,0,key,0,0),(i,1,1,x,810)])
+        if i<n:events.extend([(i,2,-1,x,810),(i,3,-key,0,0)])
+    observed=[tuple(map(int,s.split()[1:])) for s in host if s.startswith('mixed ')]
+    if partial:observed=observed[:4*n]
+    if len(observed)!=len(events) or any(len(e)!=6 for e in observed):
+        raise ValueError('missing, malformed or extra mixed event')
+    if mode=='focus':
+        for j in range(2,len(observed)-1,4):
+            if observed[j][2]!=-1:
+                a,b=events[j:j+2]
+                events[j:j+2]=[(*a[:2],*b[2:]),(*b[:2],*a[2:])]
+    if [e[:-1] for e in observed]!=events or any(b[-1]<a[-1] for a,b in zip(observed,observed[1:])):
+        raise ValueError('mixed order, coordinates or timing')
+    if mode=='soak' and rows[-1]['ms']<count*250:raise ValueError('soak ended early')
+    if partial:return rows
+    if 'reset 0 0 0' not in host or not any(s.startswith(f'done ack={n} errors=0 keys={count} ') for s in host):
+        raise ValueError('session not clean')
+    if drop:
+        if f'cut {n} {key} 1' not in host or f'disconnect observed {n}' not in guest:
+            raise ValueError('missing disconnect evidence')
+    elif 'endstate 0 0 0' not in host or f'ocr complete {count}' not in guest:
+        raise ValueError('stuck input or missing final confirmation')
+    if mode in ('fault','focus') and [s for s in guest if s.startswith('cancelled ')]!=[f'cancelled {i}' for i in range(n)]:
+        raise ValueError('missing cancellation evidence')
+    return rows
+
 def verify(host,guest,mode,count):
+    if mode in ('mixed','fault','drop','soak','focus'):return verify_mix(host,guest,mode,count)
     codes=[line.split()[1:] for line in host if line.startswith('code ')]
     clicks=[line.split()[1:] for line in host if line.startswith('click ')]
     rows=[json.loads(line) for line in guest if line.startswith('{"index":')]
@@ -64,7 +109,7 @@ def summary(runs):
 def check(count,tags):
     groups={}
     for tag in tags:
-        m=re.fullmatch(r'ocr_(full|roi|digits|matrix)_\d+',tag)
+        m=re.fullmatch(r'ocr_(full|roi|digits|matrix|mixed|fault|drop|soak|focus)_\d+',tag)
         if not m:raise ValueError(tag)
         mode=m[1]
         def load(suffix):return (EVIDENCE/(tag+suffix)).read_text(encoding='utf8',errors='replace').splitlines()
