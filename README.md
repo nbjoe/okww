@@ -14,6 +14,8 @@
 |12 月 13 日暂停与续测|[中断轮核对](logs/evidence/audit-1080roi.json) · [完整复测](logs/evidence/audit-1080retryroi.json) · [长测趋势](logs/长测趋势.png) · [分段快照](logs/evidence/checkpoints/)|
 |分散点击与最终检查|[十分钟分散点击](logs/evidence/audit-1080spreadroi.json) · [原包核对](logs/evidence/26-evening-integrity.json) · [运行环境](logs/evidence/28-final-runtime.txt)|
 |维护和测试脚本|[tools](tools/)|
+|第二阶段 VNC 和 Sunshine + Moonlight|[部署和复测](tools/阶段二复测.md)|
+|第三阶段远程 OCR 和局部取图|[复测与证据核对](tools/阶段三复测.md)|
 |发布包变化|[两个完整包的 SHA-256 对比](logs/evidence/release-check-v3.8.30.json)|
 
 ## 当前能做什么
@@ -21,7 +23,7 @@
 - Winlator 能在这一台 x86-64 MuMu 上运行包内 Windows Python、Qt 主界面、OpenCV 和 OpenVINO CPU OCR。无 Root，未改 APK。Wine 和 OK-WW 原始程序文件保留，使用私有启动入口。
 - 在同一 Wine 桌面用**自建 Qt 窗口**实测了窗口句柄、普通 BitBlt、BitBlt_RenderFull、前台截图、按键和点击反馈。默认捕获有失效样本。源窗口被其他窗口局部遮挡时可取图，最小化时无法得到可校验画面。Pynput 鼠标定位不可靠。
 - 在 1080p 窗口只读取中间的 1920×320 像素、并发 2 Hz OCR 时，两个独立十分钟试验分别取得 50.36 和 45.63 个有效新帧/秒。后者把 100 次点击分散到整段测试中，均收到反馈。未达到持续 60 FPS。局部取图仅在自建测试脚本中使用，默认 OK-WW 不会自动获得这一优化。
-- 所有自动输入测试都限制在自建窗口。无真实目标程序、账号或远程桌面连接。模拟器和 Windows 主机共用物理机器，不能据此推断实体手机的功耗、温度、USB 性能或账号风险。未安装 VNC Viewer、Sunshine、Moonlight。
+- 所有自动输入测试都限制在自建窗口和专用 VNC 帧缓冲。没有连接游戏或账号。模拟器和 Windows 主机共用物理机器，不能据此推断实体手机的功耗、温度、USB 性能或账号风险。第二阶段已部署 TigerVNC、Sunshine 和 Moonlight，测试服务按需临时启动。
 - [Winlator](https://github.com/brunodev85/winlator) 随附的 ARM64 Box64 在这个模拟器中单独运行也崩溃。此处采用该版本自带的 x86-64 Wine 副本和同架构 Debian 库。**这套入口专用于此模拟器，不能直接移到 ARM64 手机。**
 
 ### 上游接口和实测范围
@@ -34,7 +36,7 @@
 |窗口截图|[PrintWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-printwindow) · [BitBlt](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-bitblt)|包内 working/ok/device/capture_methods/bitblt_utils.py 的 capture_by_bitblt 先取得窗口 DC，可选调用 PrintWindow，再执行 BitBlt 和 GetBitmapBits。实测以像素帧码判断，单独 PrintWindow 返回成功也可能无有效图像。|
 |输入|[PostMessageW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-postmessagew)|发送返回值不足以确认目标完成处理。测试分别记录接收端的按下、释放、坐标，再从截图观察变色或数字变化。|
 
-若后续恢复远程阶段，先用自建窗口验证客户端解码后能否稳定取到动态像素，核对缩放、黑边和坐标，再检验按键与鼠标是否真的到达电脑。最后分开统计源绘制、传输、有效新帧、识别和操作反馈。当前本地数据不包含这些额外环节。
+第三阶段已用自建测试图验证 VNC 的数字识别与点击反馈，以及 Moonlight 视频画面的只读 OCR。VNC 配对测试中，全帧取图每秒完成 6.76 次确认，局部取图为 8.33 次。Moonlight 上的 1080p 短测中，每秒切换 5 张数字卡，350 次识别有 348 次与画面序号精确匹配。以上数据不能代表持续 60 FPS 的视觉处理能力。详细条件与失败记录见[开发日志](logs/开发日志.md)。
 
 ## 断点恢复与结果核对
 

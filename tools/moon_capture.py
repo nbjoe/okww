@@ -13,6 +13,9 @@ def main(pid):
     import win32gui as g,win32process as p,numpy as np
     from ok.device.capture_methods import bitblt
     from ok.device.capture_methods.hwnd_window import HwndWindow
+    if 'ocr' in sys.argv:
+        from moon_digits import load_model,observe
+        model=load_model()
     def owned(h):
         return h and g.IsWindow(h) and p.GetWindowThreadProcessId(h)[1]==pid and g.GetClassName(h)=='SDL_app' and g.GetForegroundWindow()==h
     while now()-start<23:
@@ -34,6 +37,8 @@ def main(pid):
             time.sleep(.05)
         print('matched',win.hwnd==hwnd,win.width,win.height)
         bitblt.render_full=True
+        if 'ocr' in sys.argv:
+            return observe(model,hwnd,lambda: owned(hwnd) and win.hwnd==hwnd,start+27.8)
         cap=bitblt.BitBltCaptureMethod(win);dm.capture_method=cap
         begin=report=now();n=valid=changes=0;last=None;timings=[];first=None
         def summary():

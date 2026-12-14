@@ -21,7 +21,7 @@ def execute(args,seconds):
     reader.start()
     print('start',action,proc.pid)
     if action=='stream' and '1080' in sys.argv:
-        probe=subprocess.Popen([sys.executable,str(here/'moon_capture.py'),str(proc.pid)],cwd=here)
+        probe=subprocess.Popen([sys.executable,str(here/'moon_capture.py'),str(proc.pid),*sys.argv[3:]],cwd=here)
     def windows():
         found=[]
         def collect(h,_):

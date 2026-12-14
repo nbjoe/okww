@@ -44,6 +44,7 @@ if __name__=='__main__':
             guest.active_desktop()
             if '1080' in sys.argv:
                 guest.copy('moon_capture.py',(guest.ROOT/'tools/moon_capture.py').read_bytes())
+                if 'ocr' in sys.argv:guest.copy('moon_digits.py',(guest.ROOT/'tools/moon_digits.py').read_bytes())
                 guest.run(': > '+guest.TOOLS+'/moon_capture.txt')
             if 'fresh' in sys.argv:
                 guest.run('set -e; cd '+guest.C+'/Moonlight; test -e portable.dat; f="Moonlight Game Streaming Project/Moonlight.ini"; if test -f "$f"; then mv "$f" "$f.lab-'+str(time.time_ns())+'"; fi')
@@ -60,7 +61,9 @@ if __name__=='__main__':
             approval.join()
             result=client('list')
             if action=='card' and 'OKWW-LAB' in result and 'exit 0x0' in result:
-                card=subprocess.Popen([sys.executable,'tools/sun_pattern.py'],stdout=subprocess.PIPE)
+                card=subprocess.Popen([sys.executable,'tools/sun_pattern.py',*sys.argv[2:]],stdout=subprocess.PIPE)
+                tag=str(int(time.time()))
+                evidence=guest.ROOT/'logs/evidence'
                 try:
                     if card.stdout.readline().strip()!=b'ready':raise RuntimeError('test window unavailable')
                     def watch():
@@ -68,8 +71,6 @@ if __name__=='__main__':
                         if host.poll() is None:host.terminate()
                     threading.Thread(target=watch,daemon=True).start()
                     result=client('stream')
-                    tag=str(int(time.time()))
-                    evidence=guest.ROOT/'logs/evidence'
                     (evidence/('moon_stream_'+tag+'.txt')).write_text(result,encoding='utf8')
                     if '1080' in sys.argv:
                         (evidence/('moon_capture_'+tag+'.txt')).write_bytes(guest.run('cat '+guest.TOOLS+'/moon_capture.txt'))
@@ -77,3 +78,6 @@ if __name__=='__main__':
                     if host.poll() is None:host.terminate()
                     if card.poll() is None:card.terminate()
                     card.wait()
+                    if 'ocr' in sys.argv:
+                        (evidence/('moon_codes_'+tag+'.txt')).write_bytes(card.stdout.read())
+                        print('OCR evidence',tag,flush=True)

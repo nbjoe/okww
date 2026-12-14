@@ -46,6 +46,9 @@ def test(tag,width,duration):
         cap=bitblt.BitBltCaptureMethod(win)
         dm.capture_method=cap
         inp=PostMessageInteraction(cap,win)
+        if len(sys.argv)==6:
+            from remote_ocr import evaluate
+            return evaluate(sys.argv[4],int(sys.argv[5]),duration,hwnd,ready,cap,inp)
         x=(w-width)//2;y=(h-width*9//16)//2
         ticks=frames=ack=sent=invalid=0
         last=None;feedback=[];captures=[]
