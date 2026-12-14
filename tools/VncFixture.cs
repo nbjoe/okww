@@ -16,6 +16,31 @@ class VncFixture : IVncFramebufferSource {
     Stopwatch timer=Stopwatch.StartNew();
     int last=-1;
     int[] codes;
+    string keyboard;
+    int step;
+    // Signed X11 keysyms, positive for press and negative for release.
+    static readonly int[][] patterns={
+        new[]{97,-97},new[]{32,-32},new[]{65293,-65293},new[]{65361,-65361},
+        new[]{65363,-65363},new[]{98,-98},new[]{99,-99,99,-99,99,-99},
+        new[]{100,102,-102,-100},new[]{65505,103,-103,-65505},new[]{55,-55}
+    };
+    void ReceiveKey(int sym,bool down){
+        lock(frame.SyncRoot){
+            if(ack>=codes.Length-1 || ack!=painted){errors++;return;}
+            int digit=codes[ack]%10;
+            int[] sequence=keyboard=="digits"?new[]{48+digit,-48-digit}:patterns[digit];
+            int value=down?sym:-sym;
+            if(value!=sequence[step]){
+                errors++;
+                int diagnostic=(sym>=0xff00 && sym<=0xffff || sym==71)?value:0;
+                Console.WriteLine("mismatch {0} {1} expected={2} special={3}",ack,step,sequence[step],diagnostic);
+                return;
+            }
+            Console.WriteLine("key {0} {1} {2} {3}",ack,step,value,timer.ElapsedMilliseconds);
+            if(down)keys++;
+            if(++step==sequence.Length){step=0;ack++;}
+        }
+    }
     int painted=-1;
     void PaintCode(int[] pixels){
         using(var bmp=new Bitmap(640,160,PixelFormat.Format32bppRgb))
@@ -66,6 +91,7 @@ class VncFixture : IVncFramebufferSource {
             var s=new VncServerSession();
             s.SetFramebufferSource(this);s.MaxUpdateRate=60;
             s.PointerChanged+=(o,e)=>{
+                if(keyboard!=null){if(e.PressedButtons!=0)errors++;return;}
                 if(codes!=null && (mask&1)==0 && (e.PressedButtons&1)!=0)
                     Console.WriteLine("down {0} {1} {2}",ack,e.X,e.Y);
                 if((mask&1)!=0 && (e.PressedButtons&1)==0){
@@ -78,7 +104,10 @@ class VncFixture : IVncFramebufferSource {
                 }
                 mask=e.PressedButtons;
             };
-            s.KeyChanged+=(o,e)=>{if(e.Pressed && e.Keysym==97)keys++;};
+            s.KeyChanged+=(o,e)=>{
+                if(keyboard!=null)ReceiveKey(e.Keysym,e.Pressed);
+                else if(e.Pressed && e.Keysym==97)keys++;
+            };
             s.Connected+=(o,e)=>Console.WriteLine("connected");
             s.Closed+=(o,e)=>Console.WriteLine("closed");
             s.Connect(tcp.GetStream(),new VncServerSessionOptions{AuthenticationMethod=AuthenticationMethod.None});
@@ -90,13 +119,17 @@ class VncFixture : IVncFramebufferSource {
     }
     public static void Main(string[] a){
         var fixture=new VncFixture();
-        if(a.Length==4 && a[0]=="1920"){
+        if((a.Length==4 || a.Length==5) && a[0]=="1920"){
+            if(a.Length==5)fixture.keyboard=a[4];
             int n=int.Parse(a[2]);
             var random=new Random(int.Parse(a[3]));
             fixture.codes=new int[n+1];
             for(int i=0;i<=n;i++){
                 int v;
-                do {v=random.Next(10000000,100000000);} while(Array.IndexOf(fixture.codes,v)>=0);
+                do {
+                    v=random.Next(10000000,100000000);
+                    if(fixture.keyboard=="matrix")v=v/10*10+i%10;
+                } while(Array.IndexOf(fixture.codes,v)>=0);
                 fixture.codes[i]=v;
             }
         }

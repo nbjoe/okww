@@ -7,8 +7,9 @@ ocr='ocr' in sys.argv
 extra=[]
 if ocr:
     mode,count,seed=sys.argv[-3:]
-    if w!=1920 or mode not in ('roi','full') or not 1<=int(count)<=1000 or not 0<int(seed)<2**31:raise ValueError('OCR arguments')
+    if w!=1920 or mode not in ('roi','full','digits','matrix') or not 1<=int(count)<=1000 or not 0<int(seed)<2**31:raise ValueError('OCR arguments')
     extra=[count,seed]
+    if mode in ('digits','matrix'):extra.append(mode)
     g.copy('remote_ocr.py',(g.ROOT/'tools/remote_ocr.py').read_bytes())
 if 'install' in sys.argv:
     data=(g.ROOT/'cache/TigerVNC.exe').read_bytes()
@@ -19,7 +20,7 @@ tag='rfb'+str(w)+'_'+str(int(time.time()))
 if ocr:tag='ocr_'+mode+'_'+str(int(time.time()))
 print(tag,flush=True)
 with (g.ROOT/'logs/evidence'/(tag+'.log')).open('x') as output:
-    exe='VncOcrFixture.exe' if ocr else 'VncFixture.exe'
+    exe='VncKeyFixture.exe' if len(extra)==3 else ('VncOcrFixture.exe' if ocr else 'VncFixture.exe')
     proc=subprocess.Popen([str(pathlib.Path(r'E:\app itself\RemoteViewing')/exe),str(w),str(seconds),*extra],stdout=output,stderr=subprocess.STDOUT)
     try:
         time.sleep(.5)
