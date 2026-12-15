@@ -5,7 +5,8 @@ here=pathlib.Path(__file__).parent
 folder=pathlib.Path(r'C:\Moonlight')
 host='127.0.0.1' if 'reverse' in sys.argv else '10.0.2.2'
 action=sys.argv[1]
-sys.stdout=sys.stderr=(here/'moon_status.txt').open('w',encoding='utf8',buffering=1)
+session=next((s for s in sys.argv[3:] if re.fullmatch(r'stage4_\d+_[a-z]+',s)),None)
+sys.stdout=sys.stderr=(here/((session or 'moon_status')+'.txt')).open('x' if session else 'w',encoding='utf8',buffering=1)
 def execute(args,seconds):
     env=dict(os.environ,QT_QUICK_BACKEND='software',QT_OPENGL='software',SDL_AUDIODRIVER='dummy',SDL_AUDIO_DRIVER='dummy',SDL_RENDER_DRIVER='software')
     proc=subprocess.Popen([str(folder/'Moonlight.exe'),*args],cwd=folder,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
@@ -20,7 +21,9 @@ def execute(args,seconds):
     reader=threading.Thread(target=drain,daemon=True)
     reader.start()
     print('start',action,proc.pid)
-    if action=='stream' and '1080' in sys.argv:
+    if action=='stream' and session:
+        probe=subprocess.Popen([sys.executable,str(here/'stream_probe.py'),str(proc.pid),*sys.argv[3:]],cwd=here)
+    elif action=='stream' and '1080' in sys.argv:
         probe=subprocess.Popen([sys.executable,str(here/'moon_capture.py'),str(proc.pid),*sys.argv[3:]],cwd=here)
     def windows():
         found=[]
@@ -34,6 +37,12 @@ def execute(args,seconds):
     while proc.poll() is None and time.monotonic()<end:
         current=windows()
         if current!=old:print('windows',current);old=current
+        if action=='stream' and session:
+            if probe.poll() is not None:
+                print('probe exited',probe.returncode)
+                break
+            time.sleep(.05)
+            continue
         if action=='stream' and current:
             h=g.GetForegroundWindow()
             if any(t[0]==h and t[2][2]>=900 for t in current):
@@ -70,10 +79,14 @@ try:
     elif action=='list':execute(['list',host],33)
     elif action=='pair':
         assert re.fullmatch('[0-9]{4}',sys.argv[2])
-        execute(['pair',host,'--pin',sys.argv[2]],28)
+        execute(['pair',host,'--pin',sys.argv[2]],38 if session else 28)
     elif action=='gui':execute([],15)
     elif action=='stream':
         high='1080' in sys.argv
-        execute(['stream',host,'OKWW-LAB','--1080' if high else '--720','--fps','60','--bitrate','15000' if high else '8000','--video-codec','H.264','--video-decoder','software','--display-mode','borderless'],30)
+        extra=['--absolute-mouse'] if session and 'absolute' in sys.argv else []
+        timeout=39 if session else 30
+        if session and sys.argv[4]=='observe':
+            timeout=min(21610,max(1,int(sys.argv[-1])-time.time()+9))
+        execute(['stream',host,'OKWW-LAB','--1080' if high else '--720','--fps','60','--bitrate','15000' if high else '8000','--video-codec','H.264','--video-decoder','software','--display-mode','borderless',*extra],timeout)
 except Exception as e:print('error',type(e).__name__)
 print('finished')
